@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simulasi Gelombang Air - Otomatis</title>
+  <style>
+    :root {
+      --bg-color: #0f172a;
+      --panel-bg: #1e293b;
+      --text-color: #e2e8f0;
+      --accent: #38bdf8;
+    }
+    
+    body { 
+      font-family: 'Segoe UI', system-ui, sans-serif; 
+      margin: 0; 
+      padding: 20px;
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    h2 { 
+      margin-bottom: 20px; 
+      border-bottom: 2px solid var(--accent);
+      padding-bottom: 10px;
+      letter-spacing: 1px;
+    }
+
+    .container { 
+      display: flex; 
+      gap: 30px; 
+      flex-wrap: wrap; 
+      justify-content: center;
+      max-width: 1200px;
+    }
+
+    .canvas-wrapper {
+      position: relative;
+      box-shadow: 0 0 50px rgba(56, 189, 248, 0.2);
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #334155;
+    }
+
+    canvas { 
+      display: block;
+      cursor: crosshair;
+      image-rendering: pixelated; 
+    }
+
+    .panel { 
+      min-width: 300px;
+      background-color: var(--panel-bg);
+      padding: 25px;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+
+    .control-group { margin-bottom: 15px; }
+    
+    label { 
+      display: flex; 
+      justify-content: space-between; 
+      margin-bottom: 5px; 
+      font-size: 0.9rem; 
+      font-weight: 600;
+      color: #94a3b8;
+    }
+    
+    label span { color: var(--accent); }
+
+    input[type="range"] { 
+      width: 100%; 
+      accent-color: var(--accent);
+      height: 6px;
+      background: #334155;
+      border-radius: 5px;
+      outline: none;
+    }
+    
+    /* Checkbox untuk Auto Rain */
+    .checkbox-group {
+        display: flex;
+        align-items: center;
+        margin-bottom: 20px;
+        background: rgba(0,0,0,0.2);
+        padding: 10px;
+        border-radius: 8px;
+    }
+    .checkbox-group input { width: auto; margin-right: 10px; transform: scale(1.5); accent-color: var(--accent); }
+
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    button { 
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 6px;
+      background-color: #334155;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    button:hover { background-color: #475569; }
+    button.active { background-color: var(--accent); color: #0f172a; }
+    
+    small { 
+      display: block; 
+      margin-top: 15px; 
+      color: #64748b; 
+      font-style: italic; 
+      text-align: center;
+    }
+
+    .status {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.6);
+      padding: 5px 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      pointer-events: none;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <h2>Simulasi Gelombang Air (Otomatis)</h2>
+
+  <div class="container">
+    <div class="canvas-wrapper">
+      <canvas id="cv" width="500" height="500"></canvas>
+      <div class="status">CFL Condition: <span id="dtVal"></span></div>
+    </div>
+
+    <div class="panel">
+      
+      <div class="checkbox-group">
+          <input type="checkbox" id="chkAutoRain" checked>
+          <label for="chkAutoRain" style="margin:0; cursor:pointer; width:100%">Aktifkan Hujan Otomatis</label>
+      </div>
+
+      <div class="btn-group">
+        <button id="btnToggle" class="active">Pause / Play</button>
+        <button id="btnReset">Reset Grid</button>
+      </div>
+
+      <div class="control-group">
+        <label>Kecepatan (c) <span id="cVal"></span></label>
+        <input id="c" type="range" min="0.1" max="2.0" step="0.01" value="1.0">
+      </div>
+
+      <div class="control-group">
+        <label>Redaman (Damping γ) <span id="gVal"></span></label>
+        <input id="g" type="range" min="0.0" max="0.1" step="0.001" value="0.02">
+      </div>
+
+      <div class="control-group">
+        <label>Kekuatan Gangguan (A) <span id="aVal"></span></label>
+        <input id="a" type="range" min="0.1" max="10.0" step="0.1" value="5.0">
+      </div>
+
+      <div class="control-group">
+        <label>Lebar Gangguan (σ) <span id="sVal"></span></label>
+        <input id="s" type="range" min="1" max="20" step="1" value="4">
+      </div>
+
+      <small>💡 Geser slider di atas, air akan otomatis bereaksi.</small>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ====== 1. PHYSICS ENGINE ======
+  const Nx = 150, Ny = 150; 
+  const dx = 1.0; 
+  let c = 1.0;
+  let gamma = 0.02; 
+  let A = 5.0;      
+  let sigma = 4;    
+
+  const safety = 0.95;
+  const cflLimit = 1 / Math.sqrt(2);
+  let dt = safety * dx * cflLimit / c;
+
+  const N = Nx * Ny;
+  let uPrev = new Float32Array(N);
+  let uCurr = new Float32Array(N);
+  let uNext = new Float32Array(N);
+
+  function idx(i,j){ return i + j*Nx; }
+
+  function applyBoundary(arr) {
+    for (let i = 0; i < Nx; i++) { arr[idx(i,0)] = 0; arr[idx(i,Ny-1)] = 0; }
+    for (let j = 0; j < Ny; j++) { arr[idx(0,j)] = 0; arr[idx(Nx-1,j)] = 0; }
+  }
+
+  function step() {
+    const r = (c*dt/dx);
+    const r2 = r*r;
+
+    for (let j = 1; j < Ny-1; j++) {
+      for (let i = 1; i < Nx-1; i++) {
+        const k = idx(i,j);
+        const lap =
+          uCurr[idx(i+1,j)] + uCurr[idx(i-1,j)] +
+          uCurr[idx(i,j+1)] + uCurr[idx(i,j-1)] -
+          4*uCurr[k];
+
+        let unp1 = 2*uCurr[k] - uPrev[k] + r2 * lap;
+        unp1 -= gamma * dt * (uCurr[k] - uPrev[k]);
+        uNext[k] = unp1;
+      }
+    }
+    applyBoundary(uNext);
+    const tmp = uPrev; uPrev = uCurr; uCurr = uNext; uNext = tmp;
+  }
+
+  function disturb(cx, cy) {
+    for (let j = 0; j < Ny; j++) {
+      for (let i = 0; i < Nx; i++) {
+        const dxp = i - cx;
+        const dyp = j - cy;
+        const r2 = dxp*dxp + dyp*dyp;
+        const add = A * Math.exp(-r2/(2*sigma*sigma));
+        uCurr[idx(i,j)] += add;
+        uPrev[idx(i,j)] += add; 
+      }
+    }
+  }
+
+  // ====== 2. RENDERING ENGINE ======
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d", { alpha: false }); 
+  const off = document.createElement("canvas");
+  off.width = Nx; off.height = Ny;
+  const offCtx = off.getContext("2d");
+  const imgData = offCtx.createImageData(Nx, Ny);
+  
+  let paused = false;
+  let isAutoRain = true; // Default ON agar otomatis gerak
+
+  function render() {
+    const data = imgData.data;
+    for (let j = 1; j < Ny - 1; j++) {
+      for (let i = 1; i < Nx - 1; i++) {
+        const k = idx(i, j);
+        const val = uCurr[k];
+        
+        // Shading Logic
+        const dxVal = uCurr[idx(i+1, j)] - uCurr[idx(i-1, j)];
+        const dyVal = uCurr[idx(i, j+1)] - uCurr[idx(i, j-1)];
+        let shading = (dxVal - dyVal) * 20; 
+
+        let r = 20; let g = 80; let b = 170; // Blue base
+        g += val * 10; b += val * 10;
+        r += shading * 3; g += shading * 3; b += shading * 3;
+        if (shading > 10) { r += 40; g += 40; b += 40; }
+
+        const p = 4 * k;
+        data[p+0] = Math.min(255, Math.max(0, r));
+        data[p+1] = Math.min(255, Math.max(0, g));
+        data[p+2] = Math.min(255, Math.max(0, b));
+        data[p+3] = 255; 
+      }
+    }
+    offCtx.putImageData(imgData, 0, 0);
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  }
+
+  // ====== 3. LOOP LOGIC ======
+  function loop() {
+    if (!paused) {
+        step();
+
+        if (isAutoRain) {
+            // Probabilitas 5% setiap frame akan jatuh tetesan air baru
+            if (Math.random() < 0.05) { 
+                // Lokasi acak
+                const rx = Math.floor(Math.random() * (Nx - 10)) + 5;
+                const ry = Math.floor(Math.random() * (Ny - 10)) + 5;
+                disturb(rx, ry);
+            }
+        }
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // --- UI Handlers ---
+  function recomputeDt() {
+    dt = safety * dx * cflLimit / c;
+    document.getElementById("dtVal").textContent = dt.toFixed(4) + " ms";
+  }
+
+  function setUI() {
+    document.getElementById("cVal").textContent = c.toFixed(2);
+    document.getElementById("gVal").textContent = gamma.toFixed(3);
+    document.getElementById("aVal").textContent = A.toFixed(1);
+    document.getElementById("sVal").textContent = sigma.toFixed(0);
+    recomputeDt();
+  }
+
+  // Checkbox Auto Rain Handler
+  document.getElementById("chkAutoRain").onchange = (e) => {
+      isAutoRain = e.target.checked;
+  };
+
+  document.getElementById("btnToggle").onclick = function() {
+    paused = !paused;
+    this.textContent = paused ? "▶ Resume" : "⏸ Pause";
+    this.classList.toggle("active");
+  };
+
+  document.getElementById("btnReset").onclick = () => {
+    uPrev.fill(0); uCurr.fill(0); uNext.fill(0);
+  };
+
+  document.getElementById("c").oninput = (e) => {
+    c = parseFloat(e.target.value);
+    document.getElementById("cVal").textContent = c.toFixed(2);
+    recomputeDt();
+  };
+
+  document.getElementById("g").oninput = (e) => {
+    gamma = parseFloat(e.target.value);
+    document.getElementById("gVal").textContent = gamma.toFixed(3);
+  };
+
+  document.getElementById("a").oninput = (e) => {
+    A = parseFloat(e.target.value);
+    document.getElementById("aVal").textContent = A.toFixed(1);
+  };
+
+  document.getElementById("s").oninput = (e) => {
+    sigma = parseFloat(e.target.value);
+    document.getElementById("sVal").textContent = sigma.toFixed(0);
+  };
+
+  // Mouse interaction still works if needed
+  let isDragging = false;
+  cv.addEventListener("mousedown", () => isDragging = true);
+  cv.addEventListener("mouseup", () => isDragging = false);
+  cv.addEventListener("mousemove", (ev) => {
+    if (!isDragging) return;
+    const rect = cv.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) / rect.width;
+    const y = (ev.clientY - rect.top) / rect.height;
+    disturb(Math.floor(x * Nx), Math.floor(y * Ny));
+  });
+
+  cv.addEventListener("click", (ev) => {
+    const rect = cv.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) / rect.width;
+    const y = (ev.clientY - rect.top) / rect.height;
+    disturb(Math.floor(x * Nx), Math.floor(y * Ny));
+  });
+
+  setUI();
+  loop();
+
+})();
+</script>
+</body>
+</html>
